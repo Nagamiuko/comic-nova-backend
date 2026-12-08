@@ -1,4 +1,6 @@
-import { addEpisode } from "@/controllers/comic/addEpisode";
+import { UserRole } from "@prisma/client";
+import { Router } from "express";
+import { addEpisode, getEpisode } from "@/controllers/comic/addEpisode";
 import {
   createCategory,
   deleteCategory,
@@ -6,43 +8,47 @@ import {
   getCategoryById,
   updateCategory,
 } from "@/controllers/comic/categories";
-import { getComics } from "@/controllers/comic/comic";
+import { getComics, updateComic } from "@/controllers/comic/comic";
 import { comicDetail } from "@/controllers/comic/comicDetail";
 import { createComic } from "@/controllers/comic/createProduct";
+import { getRankings } from "@/controllers/comic/ranking";
 import {
   AuthenticationMiddleware,
-  SecretKeyAuthentication,
+  OptionalAuthenticationMiddleware,
+  requireRole,
 } from "@/middleware/middleware";
 import { upload } from "@/utils/multer";
-import { Router } from "express";
+import { asyncRoute } from "@/utils/asyncRoute";
 
 const router = Router();
+const categoryAdmin = [UserRole.admin, UserRole.superadmin] as const;
 
-// router.get("/health", (req: Request, res: Response) => {
-//   res.json({ status: "ok" });
-// });
-
+router.get("/product", asyncRoute(getComics));
+router.get("/product.dev", asyncRoute(getComics));
+router.get("/product/detail", OptionalAuthenticationMiddleware, asyncRoute(comicDetail));
+router.get("/product.dev/detail", OptionalAuthenticationMiddleware, asyncRoute(comicDetail));
+router.get("/rankings", asyncRoute(getRankings));
 router.post(
   "/product/add",
-  upload.array("covercomic", 2),
   AuthenticationMiddleware,
-  createComic
+  upload.array("covercomic", 2),
+  asyncRoute(createComic)
 );
-router.get("/product", SecretKeyAuthentication, getComics);
-router.get("/product.dev", AuthenticationMiddleware, getComics);
-router.get("/product.dev/detail", AuthenticationMiddleware, comicDetail);
-router.get("/product/detail", SecretKeyAuthentication, comicDetail);
+router.patch("/product/:comicId", AuthenticationMiddleware, asyncRoute(updateComic));
 router.post(
   "/product/add/episode",
-  upload.array("image_episode"),
   AuthenticationMiddleware,
-  addEpisode
+  upload.array("image_episode", 40),
+  asyncRoute(addEpisode)
 );
 
-router.get("/categories", getAllCategories);
-router.get("/categorie", getCategoryById);
-router.post("/categorie/add", createCategory);
-router.put("/categorie/update", updateCategory);
-router.delete("/categorie/remove", deleteCategory);
+router.get("/episodes/:episodeId", OptionalAuthenticationMiddleware, asyncRoute(getEpisode));
+router.get("/comics/:comicId/episodes/:episodeNumber", OptionalAuthenticationMiddleware, asyncRoute(getEpisode));
+router.post("/categories", AuthenticationMiddleware, requireRole(...categoryAdmin), asyncRoute(createCategory));
+router.get("/categories", asyncRoute(getAllCategories));
+router.get("/categorie", asyncRoute(getCategoryById));
+router.post("/categorie/add", AuthenticationMiddleware, requireRole(...categoryAdmin), asyncRoute(createCategory));
+router.put("/categorie/update", AuthenticationMiddleware, requireRole(...categoryAdmin), asyncRoute(updateCategory));
+router.delete("/categorie/remove", AuthenticationMiddleware, requireRole(...categoryAdmin), asyncRoute(deleteCategory));
 
 export default router;

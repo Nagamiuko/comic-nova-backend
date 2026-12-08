@@ -27,8 +27,4 @@ export interface Profile {
 }
 
 
-interface UserRole {
-    admin: String
-    creator: String
-    user: String
-}
+type UserRole = "admin" | "creator" | "superadmin" | "user";

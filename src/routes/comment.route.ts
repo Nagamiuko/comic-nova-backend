@@ -1,17 +1,23 @@
-import { getComics } from "@/controllers/comic/comic";
-import { createComic } from "@/controllers/comic/createProduct";
-import { commentComic, replyComment } from "@/controllers/comment/commentComic";
-import { AuthenticationMiddleware } from "@/middleware/middleware";
-import { upload } from "@/utils/multer";
 import { Router } from "express";
+import {
+  commentComic,
+  deleteComment,
+  getComicComments,
+  replyComment,
+} from "@/controllers/comment/commentComic";
+import { AuthenticationMiddleware } from "@/middleware/middleware";
+import { asyncRoute } from "@/utils/asyncRoute";
 
 const router = Router();
 
-// router.get("/health", (req: Request, res: Response) => {
-//   res.json({ status: "ok" });
-// });
+router.get("/comic/:comicId/comments", asyncRoute(getComicComments));
+router.post("/comic/:comicId/comments", AuthenticationMiddleware, asyncRoute(commentComic));
+router.post("/comic/:comicId/comments/:parentId/replies", AuthenticationMiddleware, asyncRoute(replyComment));
+router.delete("/comments/:commentId", AuthenticationMiddleware, asyncRoute(deleteComment));
 
-router.post("/comic/comment", AuthenticationMiddleware,commentComic);
-router.post("/conic/comment/reply",AuthenticationMiddleware, replyComment);
+// Compatibility for the original app routes; identity always comes from the access token.
+router.post("/comic/comment", AuthenticationMiddleware, asyncRoute(commentComic));
+router.post("/comic/comment/reply", AuthenticationMiddleware, asyncRoute(replyComment));
+router.post("/conic/comment/reply", AuthenticationMiddleware, asyncRoute(replyComment));
 
 export default router;

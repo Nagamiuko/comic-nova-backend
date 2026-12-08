@@ -1,84 +1,60 @@
-// @/controllers/comic/comicDetail.ts
 import { Request, Response } from "express";
-import { PrismaClient } from "@prisma/client";
+import prisma from "@/utils/prisma";
 
-const prisma = new PrismaClient();
-
-export async function comicDetail(req: Request, res: Response): Promise<any> {
-  const { comicId } = req.query;
-
-  if (!comicId || typeof comicId !== "string") {
-    return res.status(400).json({ message: "comicId is required" });
-  }
+export async function comicDetail(req: Request, res: Response) {
+  const comicId =
+    (typeof req.params.comicId === "string" && req.params.comicId) ||
+    (typeof req.query.comicId === "string" && req.query.comicId) ||
+    "";
+  if (!comicId) return res.status(400).json({ message: "comicId is required" });
 
   try {
     const comic = await prisma.comic.findUnique({
       where: { id: comicId },
       include: {
-        author: {
-          select: {
-            id: true,
-            username: true,
-            avatarUrl: true,
-          },
-        },
+        author: { select: { id: true, username: true, displayName: true, avatarUrl: true, role: true } },
+        categorie: { select: { id: true, cid: true, name: true, icon: true, color: true } },
         episodes: {
           select: {
             id: true,
+            comicId: true,
             title: true,
             episodeNumber: true,
             type: true,
             coinCost: true,
+            viewCount: true,
             createdAt: true,
+            updatedAt: true,
           },
-          orderBy: {
-            episodeNumber: "asc",
-          },
+          orderBy: { episodeNumber: "asc" },
         },
         comments: {
-          select: {
-            id: true,
-            profileId: true,
-            profile: {
-              select: {
-                username: true,
-                displayName: true,
-                avatarUrl: true,
-              },
-            },
-            parentId: true,
-            content: true,
+          where: { parentId: null },
+          orderBy: { createdAt: "desc" },
+          take: 100,
+          include: {
+            profile: { select: { id: true, username: true, displayName: true, avatarUrl: true } },
             replies: {
-              select: {
-                id: true,
-                profileId: true,
-                profile: {
-                  select: {
-                    username: true,
-                    displayName: true,
-                    avatarUrl: true,
-                  },
-                },
-                content: true,
-                parentId: true,
-                createdAt: true,
-              },
-              orderBy: {
-                createdAt: "asc",
+              orderBy: { createdAt: "asc" },
+              include: {
+                profile: { select: { id: true, username: true, displayName: true, avatarUrl: true } },
               },
             },
           },
         },
+        _count: { select: { likes: true, comments: true, episodes: true } },
       },
     });
-
-    if (!comic) {
-      return res.status(404).json({ message: "Comic not found" });
-    }
-
-    return res.status(200).json({ message: "Fetch comic detail", data: comic });
+    if (!comic) return res.status(404).json({ message: "Comic not found" });
+    const [likedByCurrentUser, bookmarkedByCurrentUser] = req.auth
+      ? await Promise.all([
+          prisma.like.findUnique({ where: { profileId_comicId: { profileId: req.auth.profileId, comicId } }, select: { id: true } }),
+          prisma.bookmark.findUnique({ where: { profileId_comicId: { profileId: req.auth.profileId, comicId } }, select: { id: true } }),
+        ]).then(([like, bookmark]) => [Boolean(like), Boolean(bookmark)] as const)
+      : [false, false] as const;
+    return res.json({ message: "Comic detail fetched", data: { ...comic, likedByCurrentUser, bookmarkedByCurrentUser } });
   } catch (error) {
-    console.error("comicDetail error:", error);
-    return res.status(500).json({ message: "Failed to fetch comic detail" });
+    console.error("Fetch comic detail failed:", error);
+    return res.status(500).json({ message: "Unable to fetch comic detail" });
   }
 }

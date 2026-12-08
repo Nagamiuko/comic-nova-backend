@@ -1,28 +1,8 @@
-import { Request, Response, NextFunction } from "express";
-import { PrismaClient } from "@prisma/client";
-import { verifyAccessToken } from "@/utils/token";
+import { NextFunction, Request, Response } from "express";
+import { UserRole } from "@prisma/client";
 import path from "path";
-
-const prisma = new PrismaClient();
-const art3 = `
-+-----------------------------+
-|           ______            |
-|        .-'      '-.         |
-|       /            \\        |
-|      |              |       | 
-|      |,  .-.  .-.  ,|       |
-|      | )(_o/  \\o_)( |       |
-|      |/     /\\     \\|       |
-|      (_     ^^     _)       |
-|       \\__|IIIIII|__/        |
-|        | \\IIIIII/  |        |
-|         \\\\       //         |
-|          \\\\_____//          | 
-|                             |
-|   ☠️  ACCESS DENIED  ☠️    |
-| Unauthorized user detected. |
-+-----------------------------+
-`;
+import prisma from "@/utils/prisma";
+import { verifyAccessToken } from "@/utils/token";
 
 const accessDeniedPath = path.join(
   __dirname,
@@ -31,65 +11,107 @@ const accessDeniedPath = path.join(
   "public",
   "access-denied.html"
 );
+
+function bearerToken(req: Request): string | undefined {
+  const authorization = req.header("Authorization");
+  if (!authorization) return undefined;
+  const [scheme, token] = authorization.trim().split(/\s+/, 2);
+  return scheme?.toLowerCase() === "bearer" && token ? token : undefined;
+}
+
 export const AuthenticationMiddleware = async (
   req: Request,
   res: Response,
   next: NextFunction
-): Promise<any> => {
-  const clientkey = req.header("Authorization")?.split(" ")[1] as any;
-  const ua = req.headers["user-agent"] || "";
+): Promise<void> => {
+  const token = bearerToken(req);
+  if (!token) {
+    res.status(401).json({ message: "Authentication required" });
+    return;
+  }
 
   try {
-    console.log(clientkey);
-
-    if (!clientkey) {
-      if (/postman|curl|insomnia/i.test(ua)) {
-        return res.status(403).json(art3);
-      }
-      return res.status(401).sendFile(accessDeniedPath);
+    const claims = verifyAccessToken(token) as {
+      userId?: string;
+      sub?: string;
+      id?: string;
+    };
+    const userId = claims.userId || claims.sub || claims.id;
+    if (!userId) {
+      res.status(401).json({ message: "Invalid access token" });
+      return;
     }
-    const reCheck = await prisma.profile.findFirst({
-      where: {
-        accessToken: clientkey,
-      },
-      include: {
-        user: {
-          select: {
-            isVerified: true,
-          },
-        },
+
+    const profile = await prisma.profile.findFirst({
+      where: { accessToken: token, userId },
+      select: {
+        id: true,
+        userId: true,
+        username: true,
+        role: true,
+        user: { select: { isVerified: true } },
       },
     });
-    if (reCheck?.user.isVerified === false)
-      return res.status(401).send("Please verify your identity !!!");
-    if (reCheck && clientkey === reCheck.accessToken) {
-      return next();
+
+    if (!profile) {
+      res.status(401).json({ message: "Access token is expired or revoked" });
+      return;
     }
-    return res.status(403).send(art3);
-  } catch (err) {
-    console.log(err);
-    return res.status(500).send("Invalid Client Key !!");
+    if (!profile.user.isVerified) {
+      res.status(403).json({ message: "Please verify your email" });
+      return;
+    }
+
+    req.auth = {
+      userId: profile.userId,
+      profileId: profile.id,
+      username: profile.username,
+      role: profile.role,
+    };
+    next();
+  } catch {
+    res.status(401).json({ message: "Invalid or expired access token" });
   }
 };
-export const SecretKeyAuthentication = async (
+
+export const requireRole = (...roles: UserRole[]) => {
+  return (req: Request, res: Response, next: NextFunction): void => {
+    if (!req.auth) {
+      res.status(401).json({ message: "Authentication required" });
+      return;
+    }
+    if (!roles.includes(req.auth.role)) {
+      res.status(403).json({ message: "Insufficient permissions" });
+      return;
+    }
+    next();
+  };
+};
+
+export const OptionalAuthenticationMiddleware = (
   req: Request,
   res: Response,
   next: NextFunction
-): Promise<any> => {
-  const secretkey = req.header("x-api-key");
-  const ua = req.headers["user-agent"] || "";
-  try {
-    if (!secretkey) {
-      if (/postman|curl|insomnia/i.test(ua)) {
-        return res.status(403).json(art3);
-      }
-      return res.status(401).sendFile(accessDeniedPath);
-    }
-    if (secretkey && secretkey === process.env.API_KEY) {
-      return next();
-    }
-    return res.status(403).send(art3);
-  } catch (err) {
-    return res.status(500).send("Invalid Secret Key !!");
+): void => {
+  if (!bearerToken(req)) {
+    next();
+    return;
   }
+  void AuthenticationMiddleware(req, res, next);
 };
+
+// Kept for legacy integrations; public read endpoints no longer depend on a browser-visible API key.
+export const SecretKeyAuthentication = (
+  req: Request,
+  res: Response,
+  next: NextFunction
+): void => {
+  const secret = req.header("x-api-key");
+  if (!process.env.API_KEY || secret !== process.env.API_KEY) {
+    res.status(401).json({ message: "Invalid API key" });
+    return;
+  }
+  next();
+};
+
+export const accessDeniedFile = accessDeniedPath;

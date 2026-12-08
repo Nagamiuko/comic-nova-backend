@@ -1,76 +1,101 @@
 import { Request, Response } from "express";
-import { PrismaClient } from "@prisma/client";
+import prisma from "@/utils/prisma";
+import { emitGlobal } from "@/realtime/events";
 
-const prisma = new PrismaClient();
-
-// GET /categories
-export const getAllCategories = async (req: Request, res: Response) => {
-  try {
-    const categories = await prisma.categories.findMany();
-    res.status(200).json({ success: true, data: categories });
-  } catch (err) {
-    res.status(500).json({ success: false, message: "Server error" });
-  }
+const categorySelect = {
+  id: true,
+  cid: true,
+  name: true,
+  icon: true,
+  color: true,
+  count: true,
+  _count: { select: { comics: true } },
 };
 
-// GET /categories/:id
-export const getCategoryById = async (
-  req: Request,
-  res: Response
-): Promise<any> => {
-  const { cId } = req.query as any;
+export async function getAllCategories(_req: Request, res: Response) {
   try {
-    const category = await prisma.categories.findUnique({
-      where: { id: cId },
+    const categories = await prisma.categories.findMany({
+      orderBy: { name: "asc" },
+      select: categorySelect,
     });
-    if (!category) {
-      return res
-        .status(404)
-        .json({ success: false, message: "Category not found" });
-    }
-    res.json({ success: true, data: category });
-  } catch (err) {
-    res.status(500).json({ success: false, message: "Server error" });
+    return res.json({ success: true, data: categories });
+  } catch (error) {
+    console.error("Fetch categories failed:", error);
+    return res.status(500).json({ success: false, message: "Unable to fetch categories" });
   }
-};
+}
 
-// POST /categories
-export const createCategory = async (req: Request, res: Response) => {
-  const { cid, name, icon, count, color } = req.body;
+export async function getCategoryById(req: Request, res: Response) {
+  const id =
+    (typeof req.params.id === "string" && req.params.id) ||
+    (typeof req.query.cId === "string" && req.query.cId) ||
+    "";
+  if (!id) return res.status(400).json({ success: false, message: "cId is required" });
   try {
-    const newCategory = await prisma.categories.create({
-      data: { cid, name, icon, count, color },
-    });
-    res.status(201).json({ success: true, data: newCategory });
-  } catch (err) {
-    res.status(400).json({ success: false, message: "Invalid data" });
+    const category = await prisma.categories.findUnique({ where: { id }, select: categorySelect });
+    if (!category) return res.status(404).json({ success: false, message: "Category not found" });
+    return res.json({ success: true, data: category });
+  } catch (error) {
+    console.error("Fetch category failed:", error);
+    return res.status(500).json({ success: false, message: "Unable to fetch category" });
   }
-};
+}
 
-// PUT /categories/:id
-export const updateCategory = async (req: Request, res: Response) => {
-  const { name, icon, count, color } = req.body;
-  const { cId } = req.query as any;
-  try {
-    const updated = await prisma.categories.update({
-      where: { id: cId },
-      data: { name, icon, count, color },
-    });
-    res.json({ success: true, data: updated });
-  } catch (err) {
-    res.status(404).json({ success: false, message: "Category not found" });
+export async function createCategory(req: Request, res: Response) {
+  const cid = typeof req.body?.cid === "string" ? req.body.cid.trim() : "";
+  const name = typeof req.body?.name === "string" ? req.body.name.trim() : "";
+  const icon = typeof req.body?.icon === "string" ? req.body.icon.trim() : "";
+  const color = typeof req.body?.color === "string" ? req.body.color.trim() : "";
+  if (!cid || !name || !icon || !color) {
+    return res.status(400).json({ success: false, message: "cid, name, icon, and color are required" });
   }
-};
+  try {
+    const category = await prisma.categories.create({
+      data: { cid: cid.slice(0, 80), name: name.slice(0, 100), icon: icon.slice(0, 300), color: color.slice(0, 80) },
+      select: categorySelect,
+    });
+    emitGlobal(req, "categories:updated", { action: "created", category });
+    return res.status(201).json({ success: true, data: category });
+  } catch (error: any) {
+    if (error?.code === "P2002") return res.status(409).json({ success: false, message: "Category already exists" });
+    console.error("Create category failed:", error);
+    return res.status(500).json({ success: false, message: "Unable to create category" });
+  }
+}
 
-// DELETE /categories/:id
-export const deleteCategory = async (req: Request, res: Response) => {
-  const { cId } = req.query as any;
+export async function updateCategory(req: Request, res: Response) {
+  const id = typeof req.query.cId === "string" ? req.query.cId : typeof req.body?.id === "string" ? req.body.id : "";
+  if (!id) return res.status(400).json({ success: false, message: "cId is required" });
+  const { cid, name, icon, color } = req.body || {};
+  const data = {
+    ...(typeof cid === "string" ? { cid: cid.trim().slice(0, 80) } : {}),
+    ...(typeof name === "string" ? { name: name.trim().slice(0, 100) } : {}),
+    ...(typeof icon === "string" ? { icon: icon.trim().slice(0, 300) } : {}),
+    ...(typeof color === "string" ? { color: color.trim().slice(0, 80) } : {}),
+  };
+  if (!Object.keys(data).length) return res.status(400).json({ success: false, message: "No category fields supplied" });
   try {
-    await prisma.categories.delete({
-      where: { id: cId },
-    });
-    res.json({ success: true, message: "Deleted successfully" });
-  } catch (err) {
-    res.status(404).json({ success: false, message: "Category not found" });
+    const category = await prisma.categories.update({ where: { id }, data, select: categorySelect });
+    emitGlobal(req, "categories:updated", { action: "updated", category });
+    return res.json({ success: true, data: category });
+  } catch (error: any) {
+    if (error?.code === "P2025") return res.status(404).json({ success: false, message: "Category not found" });
+    if (error?.code === "P2002") return res.status(409).json({ success: false, message: "Category already exists" });
+    console.error("Update category failed:", error);
+    return res.status(500).json({ success: false, message: "Unable to update category" });
   }
-};
+}
+
+export async function deleteCategory(req: Request, res: Response) {
+  const id = typeof req.query.cId === "string" ? req.query.cId : typeof req.body?.id === "string" ? req.body.id : "";
+  if (!id) return res.status(400).json({ success: false, message: "cId is required" });
+  try {
+    await prisma.categories.delete({ where: { id } });
+    emitGlobal(req, "categories:updated", { action: "deleted", categoryId: id });
+    return res.json({ success: true, message: "Category deleted" });
+  } catch (error: any) {
+    if (error?.code === "P2025") return res.status(404).json({ success: false, message: "Category not found" });
+    console.error("Delete category failed:", error);
+    return res.status(500).json({ success: false, message: "Unable to delete category" });
+  }
+}

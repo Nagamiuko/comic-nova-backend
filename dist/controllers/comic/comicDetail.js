@@ -1,80 +1,65 @@
 "use strict";
+var __importDefault = (this && this.__importDefault) || function (mod) {
+    return (mod && mod.__esModule) ? mod : { "default": mod };
+};
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.comicDetail = comicDetail;
-const client_1 = require("@prisma/client");
-const prisma = new client_1.PrismaClient();
+const prisma_1 = __importDefault(require("@/utils/prisma"));
 async function comicDetail(req, res) {
-    const { comicId } = req.query;
-    if (!comicId || typeof comicId !== "string") {
+    const comicId = (typeof req.params.comicId === "string" && req.params.comicId) ||
+        (typeof req.query.comicId === "string" && req.query.comicId) ||
+        "";
+    if (!comicId)
         return res.status(400).json({ message: "comicId is required" });
-    }
     try {
-        const comic = await prisma.comic.findUnique({
+        const comic = await prisma_1.default.comic.findUnique({
             where: { id: comicId },
             include: {
-                author: {
-                    select: {
-                        id: true,
-                        username: true,
-                        avatarUrl: true,
-                    },
-                },
+                author: { select: { id: true, username: true, displayName: true, avatarUrl: true, role: true } },
+                categorie: { select: { id: true, cid: true, name: true, icon: true, color: true } },
                 episodes: {
                     select: {
                         id: true,
+                        comicId: true,
                         title: true,
                         episodeNumber: true,
                         type: true,
                         coinCost: true,
+                        viewCount: true,
                         createdAt: true,
+                        updatedAt: true,
                     },
-                    orderBy: {
-                        episodeNumber: "asc",
-                    },
+                    orderBy: { episodeNumber: "asc" },
                 },
                 comments: {
-                    select: {
-                        id: true,
-                        profileId: true,
-                        profile: {
-                            select: {
-                                username: true,
-                                displayName: true,
-                                avatarUrl: true,
-                            },
-                        },
-                        parentId: true,
-                        content: true,
+                    where: { parentId: null },
+                    orderBy: { createdAt: "desc" },
+                    take: 100,
+                    include: {
+                        profile: { select: { id: true, username: true, displayName: true, avatarUrl: true } },
                         replies: {
-                            select: {
-                                id: true,
-                                profileId: true,
-                                profile: {
-                                    select: {
-                                        username: true,
-                                        displayName: true,
-                                        avatarUrl: true,
-                                    },
-                                },
-                                content: true,
-                                parentId: true,
-                                createdAt: true,
-                            },
-                            orderBy: {
-                                createdAt: "asc",
+                            orderBy: { createdAt: "asc" },
+                            include: {
+                                profile: { select: { id: true, username: true, displayName: true, avatarUrl: true } },
                             },
                         },
                     },
                 },
+                _count: { select: { likes: true, comments: true, episodes: true } },
             },
         });
-        if (!comic) {
+        if (!comic)
             return res.status(404).json({ message: "Comic not found" });
-        }
-        return res.status(200).json({ message: "Fetch comic detail", data: comic });
+        const [likedByCurrentUser, bookmarkedByCurrentUser] = req.auth
+            ? await Promise.all([
+                prisma_1.default.like.findUnique({ where: { profileId_comicId: { profileId: req.auth.profileId, comicId } }, select: { id: true } }),
+                prisma_1.default.bookmark.findUnique({ where: { profileId_comicId: { profileId: req.auth.profileId, comicId } }, select: { id: true } }),
+            ]).then(([like, bookmark]) => [Boolean(like), Boolean(bookmark)])
+            : [false, false];
+        return res.json({ message: "Comic detail fetched", data: { ...comic, likedByCurrentUser, bookmarkedByCurrentUser } });
     }
     catch (error) {
-        console.error("comicDetail error:", error);
-        return res.status(500).json({ message: "Failed to fetch comic detail" });
+        console.error("Fetch comic detail failed:", error);
+        return res.status(500).json({ message: "Unable to fetch comic detail" });
     }
 }

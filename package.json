@@ -5,10 +5,10 @@
   "main": "dist/index.js",
   "scripts": {
     "test": "echo \"Error: no test specified\" && exit 1",
-    "dev": "ts-node-dev --respawn --transpile-only -r tsconfig-paths/register src/index.ts",
+    "dev": "NODE_OPTIONS=--use-env-proxy ts-node-dev --respawn --transpile-only -r tsconfig-paths/register src/index.ts",
     "build": "tsc",
     "start-build": "npm install && tsc",
-    "start": "node dist/index.js",
+    "start": "NODE_OPTIONS=--use-env-proxy node dist/index.js",
     "postinstall": "prisma generate"
   },
   "_moduleAliases": {
@@ -19,6 +19,8 @@
   "license": "ISC",
   "dependencies": {
     "@aws-sdk/client-s3": "^3.844.0",
+    "@neondatabase/serverless": "^1.2.2",
+    "@prisma/adapter-neon": "^6.11.1",
     "@prisma/client": "^6.11.1",
     "@types/nodemailer": "^6.4.17",
     "@vercel/node": "^5.3.5",
@@ -33,6 +35,7 @@
     "multer-s3": "^3.0.1",
     "nodemailer": "^7.0.5",
     "sharp": "^0.34.3",
+    "socket.io": "^4.8.4",
     "stripe": "^18.3.0",
     "vercel": "^44.4.1"
   },

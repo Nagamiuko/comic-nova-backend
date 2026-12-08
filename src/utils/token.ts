@@ -1,52 +1,68 @@
-import { Request, Response } from "express";
+import { Response } from "express";
 import jwt from "jsonwebtoken";
 
-interface Opction {
-  expires: Date;
-  httpOnly: boolean;
-  sameSite: any;
-  secure: boolean;
+export function generateAccessToken(userId: string, role?: string): string {
+  return jwt.sign(
+    { sub: userId, userId, id: userId, ...(role ? { role } : {}) },
+    process.env.JWT_SECRET!,
+    { expiresIn: "7d" }
+  );
 }
-export const generateAccessToken = (userId: string) => {
-  return jwt.sign({ userId }, process.env.JWT_SECRET!, { expiresIn: "7d" });
-};
 
-export const generateRefreshToken = (userId: string) => {
-  return jwt.sign({ userId }, process.env.JWT_REFRESH_SECRET!, {
-    expiresIn: "7d",
+export function generateRefreshToken(userId: string): string {
+  return jwt.sign({ sub: userId, userId }, process.env.JWT_REFRESH_SECRET!, {
+    expiresIn: "30d",
   });
-};
+}
 
-export function verifyAccessToken(token: string) {
+export function verifyAccessToken(token: string): jwt.JwtPayload | string {
   return jwt.verify(token, process.env.JWT_SECRET!);
 }
 
-export const sendToken = (user: any, statusCode: number, res: Response) => {
-  const token = jwt.sign(
-    { id: user.id, role: user.role },
-    process.env.JWT_SECRET!,
-    {
-      expiresIn: "7d",
-    }
-  );
-  const options: Opction = {
-    expires: new Date(Date.now() + 24 * 60 * 60 * 1000),
+export function verifyRefreshToken(token: string): jwt.JwtPayload | string {
+  return jwt.verify(token, process.env.JWT_REFRESH_SECRET!);
+}
+
+export function sendToken(
+  user: { id: string; email: string; profile: unknown },
+  refreshToken: string,
+  statusCode: number,
+  res: Response
+) {
+  const profile = user.profile as
+    | ({ accessToken?: string; role?: string } & Record<string, unknown>)
+    | null;
+  const accessToken = profile?.accessToken;
+  if (!accessToken) {
+    throw new Error("Cannot issue a session without a persisted access token");
+  }
+
+  const cookieOptions = {
     httpOnly: true,
-    sameSite: "None",
     secure: true,
+    sameSite: "none" as const,
+    path: "/",
   };
-  
-  res
-    .status(Number(statusCode))
-    .cookie("_login_info_", token, options)
-    .json({
-      success: true,
-      token,
-      user: {
-        id: user.id,
-        username: user.username,
-        email: user.email,
-        profile: user.profile,
-      },
-    });
-};
+  res.cookie("_login_info_", accessToken, {
+    ...cookieOptions,
+    maxAge: 7 * 24 * 60 * 60 * 1000,
+  });
+  res.cookie("refreshToken", refreshToken, {
+    ...cookieOptions,
+    maxAge: 30 * 24 * 60 * 60 * 1000,
+  });
+
+  const safeProfile = profile ? { ...profile } : null;
+  if (safeProfile) delete safeProfile.accessToken;
+
+  return res.status(statusCode).json({
+    success: true,
+    token: accessToken,
+    accessToken,
+    user: {
+      id: user.id,
+      email: user.email,
+      profile: safeProfile,
+    },
+  });
+}
