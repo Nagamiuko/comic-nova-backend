@@ -16,6 +16,7 @@ const configuredOrigins = (process.env.CLIENT_URL || "")
 const allowedOrigins = new Set([
     "http://localhost:3000",
     "http://localhost:3001",
+    "https://kktv-lake.vercel.app",
     ...configuredOrigins,
 ]);
 function isAllowedOrigin(origin) {
