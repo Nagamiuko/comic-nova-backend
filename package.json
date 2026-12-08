@@ -8,7 +8,7 @@
     "dev": "NODE_OPTIONS=--use-env-proxy ts-node-dev --respawn --transpile-only -r tsconfig-paths/register src/index.ts",
     "build": "tsc",
     "start-build": "npm install && tsc",
-    "start": "NODE_OPTIONS=--use-env-proxy node dist/index.js",
+    "start": "node dist/index.js",
     "postinstall": "prisma generate"
   },
   "_moduleAliases": {
